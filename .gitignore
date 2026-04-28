@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# 日志
+*.log
+*.out
+
+# 环境变量 / 密钥
+.env
+.env.*
+*.key
+*.pem
+
+# 推演记录（用户本地生成，不应上传）
+simulations/
+!simulations/.gitkeep
+
+# 测试输出
+demo_output.txt
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# 系统文件
+.DS_Store
+Thumbs.db
