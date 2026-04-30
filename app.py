@@ -27,6 +27,117 @@ with open(os.path.join(os.path.dirname(__file__), 'page.html'), 'r', encoding='u
 
 _engines = {}  # session_id -> TheaterEngine
 
+# ==================== 引擎持久化 ====================
+
+ENGINES_FILE = os.path.join(SIMULATIONS_DIR, 'active_engines.json')
+
+def _save_engines():
+    """保存活跃引擎列表到文件"""
+    try:
+        data = {
+            'updated_at': time.strftime('%Y-%m-%d %H:%M:%S'),
+            'engines': {}
+        }
+        for session_id, engine in _engines.items():
+            data['engines'][session_id] = {
+                'simulation_id': engine.simulation_id,
+                'scene': engine.scene,
+                'sim_dir': engine.sim_dir,
+                'round': engine.round,
+                'step': engine.step,
+                'agent_count': len(engine.agents)
+            }
+        with open(ENGINES_FILE, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        print(f"[引擎持久化] 保存失败: {e}")
+
+def _load_engines():
+    """从文件恢复引擎列表（恢复元数据，引擎实例会在需要时重建）"""
+    try:
+        if not os.path.exists(ENGINES_FILE):
+            return {}
+        with open(ENGINES_FILE, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        
+        restored = {}
+        for session_id, info in data.get('engines', {}).items():
+            sim_dir = info.get('sim_dir', '')
+            if sim_dir and os.path.exists(sim_dir):
+                # 尝试从 sim_dir 的 state.json 恢复
+                state_file = os.path.join(sim_dir, 'state.json')
+                if os.path.exists(state_file):
+                    try:
+                        with open(state_file, 'r', encoding='utf-8') as f:
+                            state = json.load(f)
+                        
+                        # 重建 stakeholders 列表
+                        stakeholders = []
+                        for key, agent_info in state.get('agents', {}).items():
+                            stakeholders.append({
+                                'name': agent_info.get('name', ''),
+                                'faction': agent_info.get('faction', ''),
+                                'title': agent_info.get('title', ''),
+                                'stance': agent_info.get('stance', '中立'),
+                                'interest': agent_info.get('interest', '自保'),
+                                'reaction_priority': 3,
+                                'layer': 'core',
+                                'selected': True
+                            })
+                        
+                        if stakeholders:
+                            # 重建引擎
+                            engine = TheaterEngine(info['simulation_id'], state.get('scene', ''), stakeholders)
+                            engine.round = state.get('round', 0)
+                            engine.step = state.get('step', 0)
+                            
+                            # 恢复对话历史
+                            for turn_data in state.get('dialogue_history', []):
+                                from engine import DialogueTurn
+                                turn = DialogueTurn(
+                                    round_num=turn_data.get('round', 0),
+                                    step=turn_data.get('step', 0),
+                                    speaker=turn_data.get('speaker', ''),
+                                    faction=turn_data.get('faction', ''),
+                                    content=turn_data.get('content', ''),
+                                    turn_type=turn_data.get('turn_type', 'public'),
+                                    visible_to=turn_data.get('visible_to', ['*']),
+                                    target=turn_data.get('target', ''),
+                                    emotion=turn_data.get('emotion', '平静'),
+                                    inner_monologue=turn_data.get('inner_monologue', ''),
+                                    will_escalate=turn_data.get('will_escalate', False),
+                                    new_stance=turn_data.get('new_stance', '')
+                                )
+                                engine.dialogue_history.append(turn)
+                            
+                            # 恢复联盟
+                            for alliance_data in state.get('alliances', []):
+                                from engine import Alliance
+                                alliance = Alliance(
+                                    initiator=alliance_data.get('initiator', ''),
+                                    target=alliance_data.get('target', ''),
+                                    alliance_type=alliance_data.get('alliance_type', 'secret'),
+                                    terms=alliance_data.get('terms', ''),
+                                    initiator_faction=alliance_data.get('initiator_faction', ''),
+                                    target_faction=alliance_data.get('target_faction', '')
+                                )
+                                alliance.status = alliance_data.get('status', 'pending')
+                                engine.alliances.append(alliance)
+                            
+                            restored[session_id] = engine
+                            print(f"[引擎恢复] {session_id} -> {info['simulation_id']} (Round {engine.round})")
+                    except Exception as e:
+                        print(f"[引擎恢复] {session_id} 恢复失败: {e}")
+        
+        return restored
+    except Exception as e:
+        print(f"[引擎恢复] 加载失败: {e}")
+        return {}
+
+# 启动时尝试恢复引擎
+_engines = _load_engines()
+print(f"[启动] 已恢复 {len(_engines)} 个活跃会话")
+
 # ==================== 工具函数 ====================
 
 def _load_history() -> list:
@@ -148,6 +259,10 @@ def api_simulate():
             for event in engine.run_round():
                 yield f"data: {event}\n\n"
             
+            # 回合结束后保存引擎状态
+            _save_engines()
+            engine._save_state()
+            
             yield f"data: {json.dumps({'type': 'waiting', 'data': {'message': '等待用户决定是否继续'}})}\n\n"
         
         return Response(event_stream(), mimetype='text/event-stream')
@@ -167,6 +282,10 @@ def api_simulate():
             
             for event in engine.run_round():
                 yield f"data: {event}\n\n"
+            
+            # 回合结束后保存引擎状态
+            _save_engines()
+            engine._save_state()
             
             yield f"data: {json.dumps({'type': 'waiting', 'data': {'message': '等待用户决定是否继续'}})}\n\n"
         
@@ -232,6 +351,7 @@ def api_save_progress():
         'status': '进行中',
         'narrative_preview': narrative[:500]
     })
+    _save_engines()  # 保存引擎状态
     
     return jsonify({'success': True, 'round': engine.round})
 
@@ -321,6 +441,7 @@ def api_add_agent():
             return jsonify({'success': False, 'error': '姓名和势力为必填项'}), 400
         
         engine.add_agent(agent_data)
+        _save_engines()  # 保存更新后的引擎列表
         
         return jsonify({
             'success': True,
@@ -410,6 +531,7 @@ def api_auto_add_agent():
         agent_data['layer'] = 'auto'
         
         engine.add_agent(agent_data)
+        _save_engines()  # 保存更新后的引擎列表
         
         return jsonify({
             'success': True,
@@ -566,6 +688,7 @@ def api_retry_agent():
                 )
                 
                 engine._save_state()
+                _save_engines()  # 保存更新后的引擎列表
                 
                 return jsonify({
                     'success': True,
