@@ -37,13 +37,17 @@ def load_llm_config():
                 with open(openclaw_config, 'r', encoding='utf-8') as f:
                     cfg = json.load(f)
                 providers = cfg.get('models', {}).get('providers', {})
-                kimi = providers.get('kimi-coding', providers.get('kimi', {}))
-                api_key = kimi.get('apiKey', '')
-                base_url = base_url or 'https://api.kimi.com/coding'
+                # 使用 kimi-coding 的 apiKey
+                kimi_coding = providers.get('kimi-coding', {})
+                api_key = kimi_coding.get('apiKey', '')
+                # 使用 Coding API 的 base_url
+                base_url = 'https://api.kimi.com/coding'
+                # 使用 coding 模型
+                model = 'kimi-code-2.6'
         except Exception:
             pass
     
-    # 使用 Kimi 默认值
+    # 使用 Kimi Coding 默认值
     if not base_url:
         base_url = 'https://api.kimi.com/coding'
     if not model:

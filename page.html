@@ -603,6 +603,16 @@
                 </div>
                 
                 <div id="tab-dialogue" class="tab-content active">
+                    <!-- 推演控制栏 -->
+                    <div id="simulation-controls" style="display:none;margin-bottom:15px;padding:12px;background:rgba(233,69,96,0.1);border:1px solid rgba(233,69,96,0.3);border-radius:10px;">
+                        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+                            <span style="color:#e94560;font-weight:600;">⏸️ 推演控制:</span>
+                            <button class="btn btn-sm btn-secondary" id="pause-btn" onclick="togglePauseSimulation()" style="display:none;"><span data-i18n="pause_btn">⏸️ 暂停</span></button>
+                            <button class="btn btn-sm btn-success" id="resume-btn" onclick="resumeSimulation()" style="display:none;"><span data-i18n="resume_btn">▶ 继续</span></button>
+                            <button class="btn btn-sm btn-warning" id="retry-agent-btn" onclick="retryCurrentAgent()" style="display:none;"><span data-i18n="retry_agent_btn">🔄 重新推演当前角色</span></button>
+                            <span id="simulation-status" style="color:#888;font-size:0.85em;margin-left:auto;"></span>
+                        </div>
+                    </div>
                     <div class="dialogue-stream" id="dialogue-stream">
                         <div style="color:#666;text-align:center;padding:40px;">
                             <span data-i18n="waiting_sim">🎭 等待推演开始...</span><br>
@@ -834,6 +844,9 @@
                 agent_add_fail: '添加角色失败',
                 auto_add_agent: '🤖 自动分析并添加角色',
                 manual_add_agent: '✏️ 手动添加角色',
+                pause_btn: '⏸️ 暂停',
+                resume_btn: '▶ 继续',
+                retry_agent_btn: '🔄 重新推演当前角色',
                 no_history: '暂无推演记录',
                 delete_confirm: '确定要删除这条记录吗？',
                 delete: '删除',
@@ -987,6 +1000,9 @@
                 agent_add_fail: 'Failed to add agent',
                 auto_add_agent: '🤖 Auto Analyze & Add',
                 manual_add_agent: '✏️ Manual Add',
+                pause_btn: '⏸️ Pause',
+                resume_btn: '▶ Resume',
+                retry_agent_btn: '🔄 Retry Current Agent',
                 delete_confirm: 'Delete this record?',
                 delete: 'Delete',
                 rounds: 'Rounds: ',
@@ -1093,6 +1109,86 @@
         let isDragging = false;
         let dragStartX = 0;
         let dragStartY = 0;
+        
+        let isSimulationPaused = false;
+        let currentAgentName = '';
+        let currentAgentFaction = '';
+        
+        // ==================== 推演控制 ====================
+        
+        function showSimulationControls() {
+            document.getElementById('simulation-controls').style.display = 'block';
+            document.getElementById('pause-btn').style.display = 'inline-flex';
+            document.getElementById('resume-btn').style.display = 'none';
+        }
+        
+        function hideSimulationControls() {
+            document.getElementById('simulation-controls').style.display = 'none';
+        }
+        
+        function togglePauseSimulation() {
+            isSimulationPaused = true;
+            document.getElementById('pause-btn').style.display = 'none';
+            document.getElementById('resume-btn').style.display = 'inline-flex';
+            document.getElementById('simulation-status').textContent = '已暂停';
+            document.getElementById('simulation-status').style.color = '#fbbf24';
+        }
+        
+        function resumeSimulation() {
+            isSimulationPaused = false;
+            document.getElementById('pause-btn').style.display = 'inline-flex';
+            document.getElementById('resume-btn').style.display = 'none';
+            document.getElementById('simulation-status').textContent = '';
+        }
+        
+        async function retryCurrentAgent() {
+            if (!currentAgentName) {
+                alert('没有正在推演中的角色');
+                return;
+            }
+            
+            const status = document.getElementById('simulation-status');
+            status.textContent = '🔄 重新推演 ' + currentAgentName + '...';
+            status.style.color = '#a78bfa';
+            
+            try {
+                const resp = await fetch('/api/retry_agent', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        session_id: sessionId,
+                        agent_name: currentAgentName,
+                        agent_faction: currentAgentFaction
+                    })
+                });
+                
+                const data = await resp.json();
+                if (data.success) {
+                    status.textContent = '✅ 已重新推演 ' + currentAgentName;
+                    status.style.color = '#34d399';
+                    setTimeout(() => { status.textContent = ''; }, 3000);
+                } else {
+                    status.textContent = '❌ ' + (data.message || '重试失败');
+                    status.style.color = '#f87171';
+                }
+            } catch (e) {
+                status.textContent = '❌ 网络错误: ' + e.message;
+                status.style.color = '#f87171';
+            }
+        }
+        
+        function showRetryButton(name, faction) {
+            currentAgentName = name;
+            currentAgentFaction = faction;
+            document.getElementById('retry-agent-btn').style.display = 'inline-flex';
+            const status = document.getElementById('simulation-status');
+            status.textContent = '当前: ' + name + ' (' + faction + ')';
+            status.style.color = '#a78bfa';
+        }
+        
+        function hideRetryButton() {
+            document.getElementById('retry-agent-btn').style.display = 'none';
+        }
         
         // ==================== 推演图缩放控制 ====================
         
@@ -1377,6 +1473,12 @@
                     break;
                     
                 case 'agent_turn_start':
+                    currentAgentName = d.name;
+                    currentAgentFaction = d.faction;
+                    showSimulationControls();
+                    showRetryButton(d.name, d.faction);
+                    document.getElementById('simulation-status').textContent = '当前: ' + d.name + ' (' + d.faction + ')';
+                    document.getElementById('simulation-status').style.color = '#a78bfa';
                     addDialogueEntry('system', d.faction + _('faction_delimiter') + d.name, 
                         _('thinking') + ' ' + d.name + '（' + d.faction + '）' + _('turn_suffix'), 'turn_start');
                     break;
@@ -1442,6 +1544,10 @@
                     break;
                     
                 case 'agent_error':
+                    showSimulationControls();
+                    showRetryButton(d.name, d.faction || '');
+                    document.getElementById('simulation-status').textContent = '❌ ' + d.name + ' 失败 - 可点击重试';
+                    document.getElementById('simulation-status').style.color = '#f87171';
                     addDialogueEntry('system', d.name, 
                         _('agent_error') + ' ' + d.name + ' ' + _('error_thinking') + (d.error || _('unknown_error')) + (d.is_timeout ? ' ' + _('timeout_suffix') : ''), 'error');
                     break;
@@ -1701,29 +1807,83 @@
                 return;
             }
             
-            // 调用后端生成 GIF 脚本
+            const btn = document.getElementById('export-gif-btn');
+            if (btn) btn.disabled = true;
+            
+            const originalIndex = currentDiagramIndex;
+            
             try {
-                const resp = await fetch('/api/gif/' + sessionId, {method: 'POST'});
-                console.log('GIF export response status:', resp.status);
-                console.log('GIF export response content-type:', resp.headers.get('content-type'));
+                // 使用 html2canvas + gif.js 在前端生成 GIF
+                const gif = new GIF({
+                    workers: 2,
+                    quality: 10,
+                    width: 1200,
+                    height: 800,
+                    workerScript: 'https://cdnjs.cloudflare.com/ajax/libs/gif.js/0.2.0/gif.worker.js'
+                });
                 
-                const contentType = resp.headers.get('content-type') || '';
-                if (!contentType.includes('application/json')) {
-                    const text = await resp.text();
-                    console.error('GIF export non-JSON response:', text.substring(0, 200));
-                    alert(_('export_fail') + '非 JSON 响应 (HTTP ' + resp.status + ')');
-                    return;
+                let renderedCount = 0;
+                const totalFrames = diagramCodes.length;
+                
+                // 显示进度
+                const progressDiv = document.createElement('div');
+                progressDiv.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:rgba(0,0,0,0.9);padding:30px;border-radius:12px;z-index:9999;text-align:center;';
+                progressDiv.innerHTML = '<p style="color:#e94560;font-size:1.2em;">🎬 正在生成 GIF...</p><p id="gif-progress" style="color:#888;">0 / ' + totalFrames + '</p>';
+                document.body.appendChild(progressDiv);
+                
+                // 为每个推演图创建帧
+                for (let i = 0; i < totalFrames; i++) {
+                    // 渲染当前图
+                    const d = diagramCodes[i];
+                    await renderDiagram(d.code, d.step);
+                    
+                    // 等待渲染完成
+                    await new Promise(resolve => setTimeout(resolve, 500));
+                    
+                    // 使用 html2canvas 截图
+                    const container = document.getElementById('diagram-container');
+                    const canvas = await html2canvas(container, {
+                        backgroundColor: '#0f0f1a',
+                        scale: 1
+                    });
+                    
+                    // 添加到 GIF
+                    gif.addFrame(canvas, {delay: 2000});
+                    
+                    renderedCount++;
+                    document.getElementById('gif-progress').textContent = renderedCount + ' / ' + totalFrames;
                 }
                 
-                const data = await resp.json();
-                if (data.success) {
-                    alert(_('gif_created') + data.script_path + '\n' + _('run_script'));
-                } else {
-                    alert(_('export_fail') + (data.error || data.message || _('unknown_error')));
-                }
+                // 完成回调
+                gif.on('finished', function(blob) {
+                    document.body.removeChild(progressDiv);
+                    
+                    // 下载 GIF
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = '推演图_' + sessionId + '.gif';
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(url);
+                    
+                    // 恢复原始图
+                    if (diagramCodes.length > 0) {
+                        currentDiagramIndex = originalIndex;
+                        const d = diagramCodes[currentDiagramIndex];
+                        renderDiagram(d.code, d.step);
+                    }
+                    
+                    if (btn) btn.disabled = false;
+                });
+                
+                gif.render();
+                
             } catch (e) {
                 console.error('GIF export error:', e);
                 alert(_('export_fail') + e.message);
+                if (btn) btn.disabled = false;
             }
         }
         

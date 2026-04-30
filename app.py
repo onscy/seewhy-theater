@@ -492,20 +492,103 @@ def api_delete_history(simulation_id):
 
 @app.route('/api/retry_agent', methods=['POST'])
 def api_retry_agent():
-    """重试或溯代劳某个 Agent（简化版）"""
+    """重试当前 Agent 的推演"""
     session_id = request.json.get('session_id', 'default')
     agent_name = request.json.get('agent_name', '')
+    agent_faction = request.json.get('agent_faction', '')
     
     engine = _engines.get(session_id)
     if not engine:
-        return jsonify({'error': '会话不存在'})
+        return jsonify({'success': False, 'error': '会话不存在'}), 404
     
-    # 在对话链模式下，重试意味着在当前回合重新让该 Agent 发言
-    # 这需要修改对话历史，比较复杂，这里先返回提示
-    return jsonify({
-        'success': False,
-        'message': '对话链模式下，重试功能需要特殊处理。建议继续下一回合或重新开始推演。'
-    })
+    try:
+        # 找到该 agent
+        agent_key = f"{agent_faction}_{agent_name}" if agent_faction else None
+        if not agent_key:
+            # 尝试通过名字查找
+            for key, agent in engine.agents.items():
+                if agent.name == agent_name:
+                    agent_key = key
+                    break
+        
+        if not agent_key or agent_key not in engine.agents:
+            return jsonify({'success': False, 'error': f'找不到角色: {agent_name}'}), 404
+        
+        agent = engine.agents[agent_key]
+        
+        # 构建当前状态
+        world_state = engine._build_world_state()
+        pending_alliances = [a for a in engine.alliances if a.status == 'pending']
+        my_alliances = [a for a in engine.alliances 
+                      if (a.initiator == agent.name or a.target == agent.name) 
+                      and a.status in ['accepted', 'pending']]
+        
+        # 重新让该 agent 思考并发言
+        success, reaction, is_timeout = agent.think_and_speak(
+            engine.scene, world_state, engine.dialogue_history,
+            pending_alliances, my_alliances
+        )
+        
+        if success:
+            # 处理 reaction
+            public_speech = reaction.get('public_speech', '')
+            public_action = reaction.get('public_action', '')
+            content = public_speech if public_speech else public_action
+            
+            if content:
+                from engine import DialogueTurn
+                
+                turn = DialogueTurn(
+                    round_num=engine.round,
+                    step=engine.step,
+                    speaker=agent.name,
+                    faction=agent.faction,
+                    content=content,
+                    turn_type='public',
+                    emotion=reaction.get('emotion', '平静'),
+                    inner_monologue=reaction.get('inner_monologue', ''),
+                    will_escalate=reaction.get('will_escalate', False),
+                    new_stance=reaction.get('new_stance', '')
+                )
+                
+                # 更新 agent 状态
+                new_stance = reaction.get('new_stance', '')
+                if new_stance and new_stance != agent.stance:
+                    agent.new_stance = new_stance
+                
+                engine.dialogue_history.append(turn)
+                engine.step += 1
+                
+                # 更新推演图
+                diagram = engine.diagram_generator.generate(
+                    engine.step, engine.agents, engine.dialogue_history,
+                    engine.alliances, engine.round
+                )
+                
+                engine._save_state()
+                
+                return jsonify({
+                    'success': True,
+                    'agent': agent_name,
+                    'message': f'{agent_name} 重新推演成功',
+                    'content': content,
+                    'emotion': reaction.get('emotion', '平静')
+                })
+            else:
+                return jsonify({
+                    'success': False,
+                    'message': f'{agent_name} 没有产生发言内容'
+                })
+        else:
+            return jsonify({
+                'success': False,
+                'message': f'{agent_name} 推演失败: {reaction.get("error", "未知错误")}'
+            })
+            
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=7865, debug=False)

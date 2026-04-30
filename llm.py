@@ -10,7 +10,7 @@ logger = logging.getLogger('llm')
 _executor = ThreadPoolExecutor(max_workers=12)
 
 def call_llm(system: str, user: str, temperature: float = 0.85, timeout: int = 120) -> str:
-    """调用 Kimi LLM"""
+    """调用 Kimi LLM (Anthropic Messages API 格式)"""
     key = LLM_CONFIG['api_key']
     if not key:
         return '[错误：未配置 API Key]'
