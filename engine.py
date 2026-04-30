@@ -564,6 +564,29 @@ class TheaterEngine:
         self._save_state()
         _log(f"[Engine] 引擎创建完成，共 {len(self.agents)} 个 Agent")
     
+    def add_agent(self, agent_data: dict):
+        """在推演过程中动态添加新Agent"""
+        name = agent_data.get('name', '未知')
+        faction = agent_data.get('faction', '未知')
+        
+        agent_dir = self.manager.create_agent(
+            name=name, faction=faction, title=agent_data.get('title', ''),
+            stance=agent_data.get('stance', '中立'), interest=agent_data.get('interest', '自保'),
+            priority=agent_data.get('reaction_priority', 3), scene=self.scene
+        )
+        
+        key = f"{faction}_{name}"
+        self.agents[key] = TheaterAgent(
+            name=name, faction=faction, title=agent_data.get('title', ''),
+            stance=agent_data.get('stance', '中立'), interest=agent_data.get('interest', '自保'),
+            priority=agent_data.get('reaction_priority', 3), layer=agent_data.get('layer', 'dynamic'),
+            agent_dir=agent_dir, manager=self.manager
+        )
+        
+        _log(f"[Engine] 动态添加 Agent: {key}，当前共 {len(self.agents)} 个 Agent")
+        self._save_state()
+        return key
+    
     def _build_world_state(self) -> str:
         """构建世界状态"""
         lines = [f"核心事件：{self.scene}", f"当前推演阶段：第 {self.round} 回合", 
